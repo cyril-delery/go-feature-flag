@@ -60,6 +60,9 @@ type InternalFlag struct {
 
 	// Metadata is a field containing information about your flag such as an issue tracker link, a description, etc ...
 	Metadata *map[string]any `json:"metadata,omitempty" yaml:"metadata,omitempty" toml:"metadata,omitempty"`
+
+	// DependsOn binds the variations of the flag to the state of other flags.
+	DependsOn *[]FlagDependency `json:"dependsOn,omitempty" yaml:"dependsOn,omitempty" toml:"dependsOn,omitempty" jsonschema:"-"` // nolint: lll
 }
 
 // Value is returning the Value associate to the flag
@@ -101,6 +104,26 @@ func (f *InternalFlag) Value(
 	}
 
 	if flag.IsDisable() || flag.isExperimentationOver(evaluationDate) {
+		return flagContext.DefaultSdkValue, ResolutionDetails{
+			Variant:   VariationSDKDefault,
+			Reason:    ReasonDisabled,
+			Cacheable: f.isCacheable(),
+			Metadata:  f.GetMetadata(),
+		}
+	}
+
+	// dependencies are a pre-gate: an unmet one disables the flag before the targeting is evaluated.
+	unmet, errorCode, message := flag.unmetDependency(flagName, evaluationCtx, flagContext)
+	if errorCode != "" {
+		return flagContext.DefaultSdkValue, ResolutionDetails{
+			Variant:      VariationSDKDefault,
+			Reason:       ReasonError,
+			ErrorCode:    errorCode,
+			ErrorMessage: message,
+			Metadata:     f.GetMetadata(),
+		}
+	}
+	if unmet {
 		return flagContext.DefaultSdkValue, ResolutionDetails{
 			Variant:   VariationSDKDefault,
 			Reason:    ReasonDisabled,
@@ -156,7 +179,15 @@ func selectEvaluationReason(
 
 func (f *InternalFlag) isCacheable() bool {
 	isDynamic := (f.Scheduled != nil && len(*f.Scheduled) > 0) || f.Experimentation != nil
-	return !isDynamic
+	return !isDynamic && len(f.GetDependsOn()) == 0
+}
+
+// GetDependsOn is the getter for the field DependsOn
+func (f *InternalFlag) GetDependsOn() []FlagDependency {
+	if f.DependsOn == nil {
+		return nil
+	}
+	return *f.DependsOn
 }
 
 // selectVariation is doing the magic to select the variation that should be used for this specific user
@@ -319,6 +350,10 @@ func (f *InternalFlag) IsValid() error {
 		}
 	}
 
+	if err := f.validateDependsOn(); err != nil {
+		return err
+	}
+
 	// Validate that we have a default Rule
 	if f.GetDefaultRule() == nil {
 		return fmt.Errorf("missing default rule")
@@ -344,6 +379,25 @@ func (f *InternalFlag) IsValid() error {
 		}
 	}
 
+	return nil
+}
+
+// validateDependsOn checks the dependencies of the flag, and refuses a dependsOn on a scheduled step:
+// a step is merged field by field, dependsOn is not one of them, so it would be silently ignored.
+func (f *InternalFlag) validateDependsOn() error {
+	for _, dep := range f.GetDependsOn() {
+		if err := dep.validate(); err != nil {
+			return err
+		}
+	}
+	if f.Scheduled != nil {
+		for i, step := range *f.Scheduled {
+			if step.DependsOn != nil {
+				return fmt.Errorf(
+					"scheduledRollout step %d: dependsOn is not supported in a scheduled step, set it on the flag", i)
+			}
+		}
+	}
 	return nil
 }
 
