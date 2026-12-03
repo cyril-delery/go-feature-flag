@@ -31,7 +31,7 @@ const (
 	// protects it (and the 1 MB stack of the WASM module) against very long chains, and flags a runaway
 	// chain as a mistake. A flag with a chain of MaxDependencyDepth parents is evaluated, one more is a
 	// configuration error. This is the only place where the limit is defined.
-	MaxDependencyDepth = 8
+	MaxDependencyDepth = 2
 )
 
 // dependencyMemo keeps the state shared by the evaluations of one flag, or of one pass over a fixed set of flags.

@@ -37,7 +37,7 @@ func TestInternalFlag_Value_DependencyDepthCap(t *testing.T) {
 		parents   int
 		wantError bool
 	}{
-		{name: "below the cap", parents: 5},
+		{name: "below the cap", parents: flag.MaxDependencyDepth - 1},
 		{name: "exactly at the cap", parents: flag.MaxDependencyDepth},
 		{name: "one over the cap", parents: flag.MaxDependencyDepth + 1, wantError: true},
 		{name: "very long chain does not panic", parents: 5000, wantError: true},
@@ -68,12 +68,12 @@ func TestInternalFlag_Value_DepthCutIsNotMemoized(t *testing.T) {
 	_, details := flags["c0"].Value("c0", evaluationCtx, flagCtx)
 	assert.Equal(t, flag.ErrorFlagConfiguration, details.ErrorCode)
 
-	// c5 is resolved from a position where the cap is not reached: the cut seen from c0 must not be remembered.
-	got, details := flags["c5"].Value("c5", evaluationCtx, flagCtx)
+	// c2 is resolved from a position where the cap is not reached: the cut seen from c0 must not be remembered.
+	got, details := flags["c2"].Value("c2", evaluationCtx, flagCtx)
 	assert.Equal(t, true, got)
 	assert.Empty(t, details.ErrorCode)
 
-	// c5 is now memoized, c0 must still hit the cap as if c5 was resolved again (no dependency on the order of
+	// c2 is now memoized, c0 must still hit the cap as if c2 was resolved again (no dependency on the order of
 	// the evaluations), and the chain was cleaned after each evaluation.
 	_, details = flags["c0"].Value("c0", evaluationCtx, flagCtx)
 	assert.Equal(t, flag.ErrorFlagConfiguration, details.ErrorCode)
@@ -81,7 +81,7 @@ func TestInternalFlag_Value_DepthCutIsNotMemoized(t *testing.T) {
 }
 
 func TestInternalFlag_Value_MissingParentDoesNotChangeOtherFlags(t *testing.T) {
-	// c1 -> c2 -> ... -> c8 -> p -> missing, and f depends on p directly.
+	// c1 -> ... -> c<MaxDependencyDepth> -> p -> missing (p sits at the last level the cap allows), and f depends on p.
 	flags := map[string]flag.Flag{
 		"p": boolFlag("enabled", dep("missing", strPtr("enabled"), nil)),
 		"f": boolFlag("enabled", dep("p", strPtr("enabled"), nil)),
@@ -109,7 +109,7 @@ func TestInternalFlag_Value_MissingParentDoesNotChangeOtherFlags(t *testing.T) {
 }
 
 func TestInternalFlag_Value_SharedMemoAcrossAPass(t *testing.T) {
-	const layers = 8
+	const layers = flag.MaxDependencyDepth + 1 // the deepest chain the cap allows
 	flags := map[string]flag.Flag{}
 	name := func(layer, i int) string { return fmt.Sprintf("flag-%d-%d", layer, i) }
 	for layer := 0; layer < layers; layer++ {

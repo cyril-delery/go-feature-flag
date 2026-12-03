@@ -245,7 +245,7 @@ func TestInternalFlag_Value_CircularDependencies(t *testing.T) {
 }
 
 func TestInternalFlag_Value_SharedParentsAreResolvedOnce(t *testing.T) {
-	const layers = 8
+	const layers = flag.MaxDependencyDepth + 1 // the deepest chain the cap allows
 	flags := map[string]flag.Flag{}
 	name := func(layer, i int) string { return fmt.Sprintf("flag-%d-%d", layer, i) }
 	for layer := 0; layer < layers; layer++ {
