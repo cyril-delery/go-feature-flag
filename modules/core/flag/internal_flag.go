@@ -112,24 +112,13 @@ func (f *InternalFlag) Value(
 		}
 	}
 
-	// dependencies are a pre-gate: an unmet one disables the flag before the targeting is evaluated.
-	unmet, errorCode, message := flag.unmetDependency(flagName, evaluationCtx, flagContext)
-	if errorCode != "" {
-		return flagContext.DefaultSdkValue, ResolutionDetails{
-			Variant:      VariationSDKDefault,
-			Reason:       ReasonError,
-			ErrorCode:    errorCode,
-			ErrorMessage: message,
-			Metadata:     f.GetMetadata(),
-		}
-	}
-	if unmet {
-		return flagContext.DefaultSdkValue, ResolutionDetails{
-			Variant:   VariationSDKDefault,
-			Reason:    ReasonDisabled,
-			Cacheable: f.isCacheable(),
-			Metadata:  f.GetMetadata(),
-		}
+	// the dependencies that bind every variation are a pre-gate: an unmet one disables the flag before the
+	// targeting is evaluated.
+	if details, gated := f.gatedByDependencies(
+		flag, flagName, evaluationCtx, flagContext,
+		func(dep FlagDependency) bool { return len(dep.AppliesTo) == 0 },
+	); gated {
+		return flagContext.DefaultSdkValue, details
 	}
 
 	variationSelection, err := flag.selectVariation(flagName, key, evaluationCtx)
@@ -142,6 +131,17 @@ func (f *InternalFlag) Value(
 				ErrorMessage: err.Error(),
 				Metadata:     flag.GetMetadata(),
 			}
+	}
+
+	// the dependencies restricted to some variations only gate the flag when it would serve one of them, so they
+	// can only be checked once the variation is known. The parents of the other dependencies are not resolved.
+	if details, gated := f.gatedByDependencies(
+		flag, flagName, evaluationCtx, flagContext,
+		func(dep FlagDependency) bool {
+			return len(dep.AppliesTo) > 0 && dep.bindsVariation(variationSelection.name)
+		},
+	); gated {
+		return flagContext.DefaultSdkValue, details
 	}
 
 	return flag.GetVariationValue(variationSelection.name), ResolutionDetails{

@@ -20,6 +20,10 @@ type FlagDependency struct {
 
 	// NotVariation is a variation the parent flag must not resolve to for the dependency to be satisfied.
 	NotVariation *string `json:"notVariation,omitempty" yaml:"notVariation,omitempty" toml:"notVariation,omitempty" jsonschema:"title=notVariation,description=Variation the parent flag must not resolve to. Exactly one of variation and notVariation is required."` // nolint: lll
+
+	// AppliesTo is the list of variations of the flag that are bound by this dependency: the dependency only gates
+	// the flag when it would serve one of them. When empty, the dependency applies to all the variations.
+	AppliesTo []string `json:"appliesTo,omitempty" yaml:"appliesTo,omitempty" toml:"appliesTo,omitempty" jsonschema:"title=appliesTo,description=Variations bound by the dependency: it only gates the flag when it would serve one of them. Empty means all of them."` // nolint: lll
 }
 
 const (
@@ -51,6 +55,11 @@ type memoizedParent struct {
 	details ResolutionDetails
 	// reach is how many levels of chain the resolution of the parent added below the flag depending on it.
 	reach int
+}
+
+// bindsVariation reports if the dependency gates the given variation of the flag.
+func (d FlagDependency) bindsVariation(variation string) bool {
+	return len(d.AppliesTo) == 0 || slices.Contains(d.AppliesTo, variation)
 }
 
 func (d FlagDependency) isSatisfiedBy(parentVariation string) bool {
@@ -134,7 +143,7 @@ func resolveParent(
 	return entry.details, "", ""
 }
 
-// unmetDependency checks the dependencies of the flag, all of them must be met.
+// unmetDependency checks the dependencies of the flag selected by gates, all of them must be met.
 // It returns true when one is unmet (missing parent, parent disabled, variation condition not satisfied): the
 // flag is then disabled. A parent that cannot be evaluated, a cycle or a chain too deep are errors, returned as
 // a non-empty error code and message.
@@ -142,8 +151,14 @@ func (f *InternalFlag) unmetDependency(
 	flagName string,
 	evaluationCtx ffcontext.Context,
 	flagContext Context,
+	gates func(FlagDependency) bool,
 ) (bool, ErrorCode, string) {
-	deps := f.GetDependsOn()
+	var deps []FlagDependency
+	for _, dep := range f.GetDependsOn() {
+		if gates(dep) {
+			deps = append(deps, dep)
+		}
+	}
 	if len(deps) == 0 {
 		return false, "", ""
 	}
@@ -180,6 +195,68 @@ func (f *InternalFlag) unmetDependency(
 	return false, "", ""
 }
 
+// gatedByDependencies checks the dependencies of the effective flag selected by gates. It returns the details to
+// give back to the caller, and true, when the flag must not be served: an unmet dependency disables it, and a
+// dependency that cannot be evaluated is an error.
+func (f *InternalFlag) gatedByDependencies(
+	effective *InternalFlag,
+	flagName string,
+	evaluationCtx ffcontext.Context,
+	flagContext Context,
+	gates func(FlagDependency) bool,
+) (ResolutionDetails, bool) {
+	unmet, errorCode, message := effective.unmetDependency(flagName, evaluationCtx, flagContext, gates)
+	switch {
+	case errorCode != "":
+		return ResolutionDetails{
+			Variant:      VariationSDKDefault,
+			Reason:       ReasonError,
+			ErrorCode:    errorCode,
+			ErrorMessage: message,
+			Metadata:     f.GetMetadata(),
+		}, true
+	case unmet:
+		return ResolutionDetails{
+			Variant:   VariationSDKDefault,
+			Reason:    ReasonDisabled,
+			Cacheable: f.isCacheable(),
+			Metadata:  f.GetMetadata(),
+		}, true
+	}
+	return ResolutionDetails{}, false
+}
+
+// dependencyDiagnostics reports the problems of one dependency of the flag name, own being the variations the flag
+// defines.
+func dependencyDiagnostics(
+	name string,
+	dep FlagDependency,
+	own map[string]bool,
+	flags map[string]InternalFlag,
+) []string {
+	var out []string
+	for _, v := range dep.AppliesTo {
+		if !own[v] {
+			out = append(out, fmt.Sprintf(
+				"flag %q: dependency on flag %q applies to variation %q which the flag does not define",
+				name, dep.Flag, v))
+		}
+	}
+	parent, ok := flags[dep.Flag]
+	if !ok {
+		return append(out, fmt.Sprintf("flag %q depends on flag %q which does not exist", name, dep.Flag))
+	}
+	known := knownVariations(&parent)
+	for _, v := range []*string{dep.Variation, dep.NotVariation} {
+		if v != nil && !known[*v] {
+			out = append(out, fmt.Sprintf(
+				"flag %q: dependency on flag %q uses variation %q which the parent does not define",
+				name, dep.Flag, *v))
+		}
+	}
+	return out
+}
+
 // DependencyDiagnostics inspects the dependencies of a set of flags and returns one message per problem that
 // makes a dependency never (or wrongly) satisfied: unknown parent, variation or notVariation that the parent does
 // not define (a typo in notVariation is always satisfied), circular dependency and chain deeper than
@@ -189,20 +266,9 @@ func DependencyDiagnostics(flags map[string]InternalFlag) []string {
 	var out []string
 	for _, name := range names {
 		f := flags[name]
+		own := knownVariations(&f)
 		for _, dep := range f.GetDependsOn() {
-			parent, ok := flags[dep.Flag]
-			if !ok {
-				out = append(out, fmt.Sprintf("flag %q depends on flag %q which does not exist", name, dep.Flag))
-				continue
-			}
-			known := knownVariations(&parent)
-			for _, v := range []*string{dep.Variation, dep.NotVariation} {
-				if v != nil && !known[*v] {
-					out = append(out, fmt.Sprintf(
-						"flag %q: dependency on flag %q uses variation %q which the parent does not define",
-						name, dep.Flag, *v))
-				}
-			}
+			out = append(out, dependencyDiagnostics(name, dep, own, flags)...)
 		}
 	}
 
