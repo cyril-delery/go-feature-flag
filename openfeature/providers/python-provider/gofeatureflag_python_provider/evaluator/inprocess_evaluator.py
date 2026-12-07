@@ -6,7 +6,9 @@ Fetches flag configuration from the relay proxy, stores it locally, and polls fo
 import asyncio
 import logging
 import random
+import re
 import threading
+from pathlib import Path
 from enum import Enum
 from typing import Any, Callable, Optional, Type, TypeVar, Union
 
@@ -68,8 +70,23 @@ class EngineErrorCode(str, Enum):
 # verdict the relay proxy reaches from the same configuration, so a fallback
 # would only add latency to the same wrong answer.
 _FALLBACK_ERROR_CODES = frozenset(
-    {EngineErrorCode.PARSE_ERROR, EngineErrorCode.GENERAL}
+    {
+        EngineErrorCode.PARSE_ERROR,
+        EngineErrorCode.GENERAL,
+    }
 )
+
+# First WASI engine release that evaluates `dependsOn`. Older engines ignore the
+# field and return the child's value without looking at its parents, so no error
+# would ever reach the fallback: the provider has to detect them up front.
+# TODO: set to the real release number once the wasm-releases engine ships it.
+_DEPENDS_ON_MIN_WASI_VERSION = (0, 4, 0)
+_WASI_VERSION_PATTERN = re.compile(r"_(\d+)\.(\d+)\.(\d+)\.wasi$")
+
+# Raw reasons given to the log line of a remote re-evaluation that does not come
+# from an engine error code.
+_ENGINE_WITHOUT_DEPENDS_ON = "ENGINE_WITHOUT_DEPENDS_ON"
+_PARENT_NOT_IN_LOCAL_CONFIG = "PARENT_NOT_IN_LOCAL_CONFIG"
 
 # Flag metadata marking a result that came from the relay proxy rather than the
 # local engine. Also tells the data collector to skip it: the relay proxy has
@@ -320,6 +337,58 @@ class InProcessEvaluator(AbstractEvaluator):
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _collect_parents(
+        flags: dict[str, Any], flag_key: str
+    ) -> tuple[dict[str, Any], set[str], bool]:
+        """Collect the transitive parents of a flag from the local configuration.
+
+        The engine needs every flag reachable through `dependsOn` to evaluate
+        the dependencies locally. Returns the parents found (the flag itself is
+        excluded), the parent keys absent from the configuration, and whether
+        the flag or any of its parents declares a dependency.
+        """
+        parents: dict[str, Any] = {}
+        missing: set[str] = set()
+        has_dependencies = False
+        pending = [flag_key]
+        seen: set[str] = set()
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            flag_config = flags.get(current)
+            if flag_config is None:
+                if current != flag_key:
+                    missing.add(current)
+                continue
+            parents[current] = flag_config
+            for dependency in flag_config.get("dependsOn") or []:
+                has_dependencies = True
+                parent_key = (
+                    dependency.get("flag") if isinstance(dependency, dict) else None
+                )
+                if parent_key and parent_key not in seen:
+                    pending.append(parent_key)
+        parents.pop(flag_key, None)
+        return parents, missing, has_dependencies
+
+    def _engine_supports_depends_on(self) -> bool:
+        """Whether the loaded engine evaluates `dependsOn`.
+
+        The version comes from the binary file name. A binary whose name carries
+        no version (custom `wasm_file_path`) is the caller's own build, assumed
+        current.
+        """
+        path = getattr(self._wasm, "wasm_path", None)
+        if not isinstance(path, (str, Path)):
+            return True
+        match = _WASI_VERSION_PATTERN.search(Path(path).name)
+        if match is None:
+            return True
+        return tuple(int(g) for g in match.groups()) >= _DEPENDS_ON_MIN_WASI_VERSION
+
+    @staticmethod
     def _build_eval_context(
         evaluation_context: Optional[EvaluationContext],
     ) -> dict[str, Any]:
@@ -433,9 +502,44 @@ class InProcessEvaluator(AbstractEvaluator):
                 f"Flag '{flag_key}' not found in local configuration"
             )
 
+        parent_flags, missing_parents, has_dependencies = self._collect_parents(
+            flags, flag_key
+        )
+        if has_dependencies and not self._engine_supports_depends_on():
+            # An engine that predates `dependsOn` would serve the child without
+            # checking its parents, so only the relay proxy answers correctly.
+            return self._evaluate_remotely(
+                flag_key,
+                default_value,
+                evaluation_context,
+                remote_resolver,
+                raw_error_code=_ENGINE_WITHOUT_DEPENDS_ON,
+                local_error=GeneralError(
+                    f"flag '{flag_key}' has dependencies the bundled engine "
+                    "cannot evaluate"
+                ),
+            )
+        if missing_parents and self._options.evaluation_flag_list:
+            # The configuration was restricted to evaluation_flag_list, so a
+            # parent left out of it exists on the relay proxy: only the relay
+            # proxy knows the real answer. Without that restriction a missing
+            # parent really does not exist and the engine's answer stands.
+            return self._evaluate_remotely(
+                flag_key,
+                default_value,
+                evaluation_context,
+                remote_resolver,
+                raw_error_code=_PARENT_NOT_IN_LOCAL_CONFIG,
+                local_error=GeneralError(
+                    f"parent flags {sorted(missing_parents)} of '{flag_key}' are "
+                    "not in evaluation_flag_list"
+                ),
+            )
+
         wasm_input = WasmInput(
             flagKey=flag_key,
             flag=flag,
+            parentFlags=parent_flags,
             evalContext=self._build_eval_context(evaluation_context),
             flagContext=WasmFlagContext(
                 defaultSdkValue=default_value,

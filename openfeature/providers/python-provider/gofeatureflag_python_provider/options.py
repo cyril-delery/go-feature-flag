@@ -101,6 +101,9 @@ class GoFeatureFlagOptions(BaseModel):
     # wasm_file_path (optional) Advanced: path to the GO Feature Flag evaluation WASI binary.
     # Used only when evaluation_type is INPROCESS.
     # If not set, the bundled WASI binary is used (version pinned in wasm/_wasi_version.txt).
+    # The engine version is read from the file name (gofeatureflag-evaluation_<x.y.z>.wasi) to know
+    # if it evaluates flag dependencies (dependsOn). A binary whose name carries no such version
+    # is assumed to support them: do not use an older engine under a custom name.
     wasm_file_path: typing.Optional[str] = None
 
     # wasm_pool_size (optional) Advanced: number of WASM Store instances for concurrent

@@ -97,6 +97,11 @@ class EvaluateWasm:
         self._live_slots = 0
         self._live_slots_lock = threading.Lock()
 
+    @property
+    def wasm_path(self) -> Path:
+        """Path of the WASI binary this host loads."""
+        return self._wasm_path
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------

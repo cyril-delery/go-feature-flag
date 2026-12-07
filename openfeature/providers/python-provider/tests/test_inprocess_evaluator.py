@@ -6,6 +6,7 @@ The EvaluateWasm instance is mocked so tests run without the real WASM binary.
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
@@ -398,6 +399,157 @@ def test_resolve_boolean_type_mismatch_raises():
 
     with pytest.raises(TypeMismatchError):
         evaluator.resolve_boolean_details(_FLAG_KEY, False, _DEFAULT_CTX)
+    evaluator.shutdown()
+
+
+# ---------------------------------------------------------------------------
+# Flag dependencies
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_sends_the_transitive_parents_to_the_engine():
+    """parentFlags holds every flag reachable through dependsOn, not the flag itself."""
+    grandparent = {
+        "variations": {"on": True, "off": False},
+        "defaultRule": {"variation": "on"},
+    }
+    parent = {
+        "variations": {"on": True, "off": False},
+        "defaultRule": {"variation": "on"},
+        "dependsOn": [{"flag": "grandparent", "variation": "on"}],
+    }
+    child = {
+        "variations": {"on": True, "off": False},
+        "defaultRule": {"variation": "on"},
+        "dependsOn": [{"flag": "parent", "variation": "on"}],
+    }
+    evaluator, mock_wasm = _setup_evaluator_with_flag(child)
+    evaluator._flags = {"child": child, "parent": parent, "grandparent": grandparent}
+    mock_wasm.evaluate.return_value = _wasm_ok_response(value=True, variationType="on")
+
+    evaluator.resolve_boolean_details("child", False, _DEFAULT_CTX)
+
+    call_args = mock_wasm.evaluate.call_args[0][0]
+    assert call_args.parentFlags == {"parent": parent, "grandparent": grandparent}
+    evaluator.shutdown()
+
+
+def test_resolve_skips_parents_missing_from_the_configuration():
+    """An unknown parent is absent from parentFlags, the engine reports it as not met."""
+    child = {
+        "variations": {"on": True, "off": False},
+        "defaultRule": {"variation": "on"},
+        "dependsOn": [{"flag": "unknown-parent", "variation": "on"}],
+    }
+    evaluator, mock_wasm = _setup_evaluator_with_flag(child)
+    evaluator._flags = {"child": child}
+    mock_wasm.evaluate.return_value = _wasm_ok_response(value=True, variationType="on")
+
+    evaluator.resolve_boolean_details("child", False, _DEFAULT_CTX)
+
+    call_args = mock_wasm.evaluate.call_args[0][0]
+    assert call_args.parentFlags == {}
+    evaluator.shutdown()
+
+
+_PARENT_FLAG = {
+    "variations": {"on": True, "off": False},
+    "defaultRule": {"variation": "off"},
+}
+_CHILD_FLAG = {
+    "variations": {"on": True, "off": False},
+    "defaultRule": {"variation": "on"},
+    "dependsOn": [{"flag": "parent", "variation": "on"}],
+}
+
+
+def _dependency_evaluator(flags, evaluation_flag_list=None, wasm_name=None):
+    options = _make_options()
+    options.evaluation_flag_list = evaluation_flag_list
+    evaluator, mock_wasm = _make_evaluator_with_mock_wasm(options)
+    evaluator.initialize()
+    evaluator._flags = flags
+    fallback = Mock()
+    fallback.resolve_boolean_details.return_value = FlagResolutionDetails(
+        value=False, reason="TARGETING_MATCH", variant="off"
+    )
+    evaluator._ofrep_fallback = fallback
+    if wasm_name:
+        mock_wasm.wasm_path = Path("wasm") / wasm_name
+    mock_wasm.evaluate.return_value = _wasm_ok_response(value=True)
+    return evaluator, mock_wasm, fallback
+
+
+def test_engine_without_depends_on_support_evaluates_remotely():
+    """An engine that ignores dependsOn would serve the child with its parent off."""
+    evaluator, mock_wasm, fallback = _dependency_evaluator(
+        {"child": _CHILD_FLAG, "parent": _PARENT_FLAG},
+        wasm_name="gofeatureflag-evaluation_0.3.1.wasi",
+    )
+
+    result = evaluator.resolve_boolean_details("child", True, _DEFAULT_CTX)
+
+    mock_wasm.evaluate.assert_not_called()
+    fallback.resolve_boolean_details.assert_called_once()
+    assert result.value is False
+    evaluator.shutdown()
+
+
+def test_engine_without_depends_on_support_still_evaluates_plain_flags_locally():
+    evaluator, mock_wasm, fallback = _dependency_evaluator(
+        {"plain": _PARENT_FLAG},
+        wasm_name="gofeatureflag-evaluation_0.3.1.wasi",
+    )
+
+    evaluator.resolve_boolean_details("plain", False, _DEFAULT_CTX)
+
+    mock_wasm.evaluate.assert_called_once()
+    fallback.resolve_boolean_details.assert_not_called()
+    evaluator.shutdown()
+
+
+@pytest.mark.parametrize(
+    "wasm_name",
+    [
+        "gofeatureflag-evaluation_0.4.0.wasi",
+        "gofeatureflag-evaluation_1.0.0.wasi",
+        "custom.wasi",
+    ],
+)
+def test_engine_with_depends_on_support_evaluates_locally(wasm_name):
+    evaluator, mock_wasm, fallback = _dependency_evaluator(
+        {"child": _CHILD_FLAG, "parent": _PARENT_FLAG}, wasm_name=wasm_name
+    )
+
+    evaluator.resolve_boolean_details("child", False, _DEFAULT_CTX)
+
+    mock_wasm.evaluate.assert_called_once()
+    fallback.resolve_boolean_details.assert_not_called()
+    evaluator.shutdown()
+
+
+def test_parent_left_out_of_evaluation_flag_list_evaluates_remotely():
+    """The parent exists on the relay proxy, the restricted configuration just omits it."""
+    evaluator, mock_wasm, fallback = _dependency_evaluator(
+        {"child": _CHILD_FLAG}, evaluation_flag_list=["child"]
+    )
+
+    result = evaluator.resolve_boolean_details("child", True, _DEFAULT_CTX)
+
+    mock_wasm.evaluate.assert_not_called()
+    fallback.resolve_boolean_details.assert_called_once()
+    assert result.value is False
+    evaluator.shutdown()
+
+
+def test_unknown_parent_without_flag_list_is_answered_locally():
+    """Full configuration: a parent that is absent does not exist, no round trip."""
+    evaluator, mock_wasm, fallback = _dependency_evaluator({"child": _CHILD_FLAG})
+
+    evaluator.resolve_boolean_details("child", False, _DEFAULT_CTX)
+
+    mock_wasm.evaluate.assert_called_once()
+    fallback.resolve_boolean_details.assert_not_called()
     evaluator.shutdown()
 
 
