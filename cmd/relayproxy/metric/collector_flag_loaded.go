@@ -51,9 +51,14 @@ func (c *flagLoadedCollector) Collect(ch chan<- prom.Metric) {
 		if err != nil {
 			continue
 		}
+		// the parents of a flag are read from the same flagset, so a dependency is evaluated and not seen as unmet.
+		flagCtx := flag.Context{GetFlag: func(name string) (flag.Flag, bool) {
+			parent, ok := flags[name]
+			return parent, ok
+		}}
 		for flagName, f := range flags {
 			metric, err := prom.NewConstMetric(
-				c.desc, prom.GaugeValue, 1, flagsetName, flagName, strconv.FormatBool(isEffectivelyDisabled(flagName, f)),
+				c.desc, prom.GaugeValue, 1, flagsetName, flagName, strconv.FormatBool(isEffectivelyDisabled(flagName, f, flagCtx)),
 			)
 			if err != nil {
 				continue
@@ -64,12 +69,12 @@ func (c *flagLoadedCollector) Collect(ch chan<- prom.Metric) {
 }
 
 // isEffectivelyDisabled evaluates the flag so scheduled steps and experimentation windows are taken into account.
-func isEffectivelyDisabled(flagName string, f flag.Flag) bool {
+func isEffectivelyDisabled(flagName string, f flag.Flag, flagCtx flag.Context) bool {
 	ctx := ffcontext.NewEvaluationContext(flagLoadedEvaluationKey)
 	if internal, ok := f.(*flag.InternalFlag); ok && internal.GetBucketingKey() != "" {
 		addNestedAttribute(ctx, internal.GetBucketingKey(), flagLoadedEvaluationKey)
 	}
-	_, details := f.Value(flagName, ctx, flag.Context{})
+	_, details := f.Value(flagName, ctx, flagCtx)
 	if details.Reason == flag.ReasonError {
 		return f.IsDisable()
 	}

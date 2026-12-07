@@ -243,7 +243,7 @@ func TestIsEffectivelyDisabled_FallsBackToRawStateOnEvaluationError(t *testing.T
 			Date:         testconvert.Time(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)),
 		}},
 	}
-	assert.True(t, isEffectivelyDisabled("no-default-rule", f))
+	assert.True(t, isEffectivelyDisabled("no-default-rule", f, flag.Context{}))
 }
 
 func TestFlagLoaded_RegisterIsNoopWithoutRegistryOrSource(t *testing.T) {
@@ -271,4 +271,48 @@ gofeatureflag_flag_loaded{disabled="true",flag_name="flag-off",flagset="team-a"}
 	assert.NotPanics(t, func() {
 		assert.NoError(t, testutil.GatherAndCompare(m.Registry, strings.NewReader(expected), "gofeatureflag_flag_loaded"))
 	})
+}
+
+func TestFlagLoaded_DependsOnTheStateOfTheParent(t *testing.T) {
+	client, _ := newFileClient(t, `
+parent-on:
+  variations: {enabled: true}
+  defaultRule: {variation: enabled}
+parent-disabled:
+  disable: true
+  variations: {enabled: true}
+  defaultRule: {variation: enabled}
+child-of-on:
+  variations: {enabled: true}
+  defaultRule: {variation: enabled}
+  dependsOn:
+    - {flag: parent-on, variation: enabled}
+child-of-disabled:
+  variations: {enabled: true}
+  defaultRule: {variation: enabled}
+  dependsOn:
+    - {flag: parent-disabled, variation: enabled}
+child-of-unknown:
+  variations: {enabled: true}
+  defaultRule: {variation: enabled}
+  dependsOn:
+    - {flag: unknown, variation: enabled}
+`)
+	m, err := NewMetrics()
+	require.NoError(t, err)
+	require.NoError(t, m.RegisterFlagLoaded(fakeFlagsetSource{
+		flagsets: map[string]*ffclient.GoFeatureFlag{"default": client},
+	}))
+
+	// a flag is reported as disabled when its dependencies are not met, and only then.
+	expected := `
+# HELP gofeatureflag_flag_loaded Flags currently loaded in the relay proxy cache, one series per flag with value 1.
+# TYPE gofeatureflag_flag_loaded gauge
+gofeatureflag_flag_loaded{disabled="false",flag_name="parent-on",flagset="default"} 1
+gofeatureflag_flag_loaded{disabled="true",flag_name="parent-disabled",flagset="default"} 1
+gofeatureflag_flag_loaded{disabled="false",flag_name="child-of-on",flagset="default"} 1
+gofeatureflag_flag_loaded{disabled="true",flag_name="child-of-disabled",flagset="default"} 1
+gofeatureflag_flag_loaded{disabled="true",flag_name="child-of-unknown",flagset="default"} 1
+`
+	assert.NoError(t, testutil.GatherAndCompare(m.Registry, strings.NewReader(expected), "gofeatureflag_flag_loaded"))
 }

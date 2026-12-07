@@ -315,9 +315,89 @@ It means that for a specific `targetingKey` the user will always see the same fl
         </p>
       </td>
     </tr>
+    <tr>
+      <td>
+        <code>dependsOn</code>
+        <br />
+        <sup><sup>optional</sup></sup>
+      </td>
+      <td>
+        <p>
+          List of dependencies on other flags. The flag is disabled unless
+          all the flags it depends on are in the expected state.
+        </p>
+        <p>
+          <i>
+            See <a href="#flag-dependencies">Flag dependencies</a> to have
+            more info on how to use it.
+          </i>
+        </p>
+      </td>
+    </tr>
 
   </tbody>
 </table>
+
+## Flag dependencies
+
+A flag can depend on the state of another flag (the parent). When a dependency is not met, the flag is **disabled**:
+it behaves as a disabled flag and the evaluation returns the default value of the SDK, with the reason `DISABLED`.
+This is typically used to make sure that a child flag cannot be served while its parent is off.
+
+```yaml
+parent-flag:
+  variations:
+    enabled: true
+    disabled: false
+  defaultRule:
+    variation: enabled
+
+child-flag:
+  variations:
+    enabled: true
+    disabled: false
+  defaultRule:
+    variation: enabled
+  dependsOn:
+    - flag: parent-flag        # name of the parent flag
+      variation: enabled       # the parent must resolve to this variation...
+      # notVariation: disabled # ...or, alternatively, must not resolve to this one
+```
+
+| Field          | Description                                                                                       |
+|----------------|---------------------------------------------------------------------------------------------------|
+| `flag`         | **(mandatory)** Name of the parent flag.                                                          |
+| `variation`    | Variation the parent must resolve to. Exactly one of `variation` and `notVariation` is mandatory. |
+| `notVariation` | Variation the parent must **not** resolve to.                                                     |
+
+The parent is evaluated with the same evaluation context as the child.
+
+- A flag can have several dependencies, **all** of them must be met.
+- A dependency is not met if the parent does not exist, is disabled, or does not match `variation` / `notVariation`.
+  The flag is then disabled.
+- If the parent cannot be evaluated (it is in error), the error is returned on the child flag
+  (`dependency "parent-flag" cannot be evaluated: ...`), it is not hidden behind a disabled flag.
+- Dependencies can be chained, up to 2 levels: a flag, its parent and its grandparent. A longer chain is a
+  configuration error, the evaluation returns the error code `FLAG_CONFIG` (`dependency chain too deep`).
+- Circular dependencies are not supported, the evaluation returns the error code `FLAG_CONFIG`.
+- The result of a flag with dependencies is never cacheable by the SDKs, since it depends on another flag.
+- `dependsOn` is not supported inside the steps of a `scheduledRollout`: set it on the flag itself. A flag with a
+  `dependsOn` in a scheduled step is rejected.
+
+:::warning Compatibility
+`dependsOn` is only enforced by engines that know it. The in-process evaluation (WASM module) and the OpenFeature
+providers or engines released before this feature **ignore `dependsOn`** and would serve the child flag without
+checking the parent. Upgrade the relay proxy and the Go module first, then the providers and in-process engines,
+before using `dependsOn` in your flags.
+:::
+
+:::caution Check your parent names and variations
+When the flags are loaded, a parent that does not exist, or a `variation` / `notVariation` that the parent does not
+define, is logged as a warning (as well as cycles and chains that are too deep). The flags are still loaded.
+- With `variation`, the dependency is **never** satisfied: the child is always disabled.
+- With `notVariation`, a typo is **always** satisfied (the parent can never resolve to a variation that does not
+  exist): the child is never gated. Double check the name.
+:::
 
 ## Advanced configurations
 

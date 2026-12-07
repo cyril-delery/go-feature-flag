@@ -49,6 +49,42 @@ func TestDescribeChanges(t *testing.T) {
 		want   []string
 	}{
 		{
+			name: "should describe a dependency added, changed and removed per parent flag",
+			setup: func(f *flag.InternalFlag) {
+				f.DependsOn = &[]flag.FlagDependency{
+					{Flag: "payment", Variation: testconvert.String("on")},
+					{Flag: "legacy", NotVariation: testconvert.String("off")},
+				}
+			},
+			update: func(f *flag.InternalFlag) {
+				f.DependsOn = &[]flag.FlagDependency{
+					{Flag: "payment", Variation: testconvert.String("off")},
+					{Flag: "search", Variation: testconvert.String("on")},
+				}
+			},
+			want: []string{
+				"Dependency `legacy` removed (was `does not resolve to off`)",
+				"Dependency `payment` changed from `resolves to on` to `resolves to off`",
+				"Dependency `search` added: `resolves to on`",
+			},
+		},
+		{
+			name: "should not report a dependency list that is only reordered",
+			setup: func(f *flag.InternalFlag) {
+				f.DependsOn = &[]flag.FlagDependency{
+					{Flag: "a", Variation: testconvert.String("on")},
+					{Flag: "b", Variation: testconvert.String("on")},
+				}
+			},
+			update: func(f *flag.InternalFlag) {
+				f.DependsOn = &[]flag.FlagDependency{
+					{Flag: "b", Variation: testconvert.String("on")},
+					{Flag: "a", Variation: testconvert.String("on")},
+				}
+			},
+			want: nil,
+		},
+		{
 			name:   "should describe a disabled flag",
 			update: func(f *flag.InternalFlag) { f.Disable = testconvert.Bool(true) },
 			want:   []string{"Flag disabled"},
@@ -687,7 +723,7 @@ func TestDescribeChanges_coversEveryField(t *testing.T) {
 			name: "flag",
 			typ:  reflect.TypeFor[flag.InternalFlag](),
 			handled: []string{"BucketingKey", "DefaultRule", "Disable", "Experimentation", "Metadata",
-				"Rules", "Scheduled", "TrackEvents", "Variations", "Version"},
+				"Rules", "Scheduled", "TrackEvents", "Variations", "Version", "DependsOn"},
 		},
 		{
 			name:    "rule",

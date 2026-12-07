@@ -112,6 +112,39 @@ func Test_Bulk_Evaluation(t *testing.T) {
 				bodyFile: testdataDir + "/ofrep/responses/no_targeting_key_context.json",
 			},
 		},
+		{
+			name: "child with an unmet dependency is disabled next to its parent",
+			args: args{
+				bodyFile:            testdataDir + "/ofrep/valid_request.json",
+				configFlagsLocation: testdataDir + "/goff/config_flags_dependency.yaml",
+			},
+			want: want{
+				httpCode: http.StatusOK,
+				bodyFile: testdataDir + "/ofrep/responses/dependency_bulk_response.json",
+			},
+		},
+		{
+			name: "child with an unmet dependency is disabled when the parent is not in the flag list",
+			args: args{
+				bodyFile:            testdataDir + "/ofrep/dependency_flag_list_request.json",
+				configFlagsLocation: testdataDir + "/goff/config_flags_dependency.yaml",
+			},
+			want: want{
+				httpCode: http.StatusOK,
+				bodyFile: testdataDir + "/ofrep/responses/dependency_bulk_flag_list_response.json",
+			},
+		},
+		{
+			name: "child with a met dependency is served when the parent is not in the flag list",
+			args: args{
+				bodyFile:            testdataDir + "/ofrep/dependency_flag_list_request.json",
+				configFlagsLocation: testdataDir + "/goff/config_flags_dependency_met.yaml",
+			},
+			want: want{
+				httpCode: http.StatusOK,
+				bodyFile: testdataDir + "/ofrep/responses/dependency_bulk_flag_list_met_response.json",
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -370,6 +403,18 @@ func Test_Evaluate(t *testing.T) {
 			want: want{
 				httpCode: http.StatusBadRequest, // Core evaluation returns 400 for missing targeting key
 				bodyFile: testdataDir + "/ofrep/responses/percentage_flag_no_key_error.json",
+			},
+		},
+		{
+			name: "Flag with an unmet dependency is disabled",
+			args: args{
+				bodyFile:            testdataDir + "/ofrep/valid_request.json",
+				configFlagsLocation: testdataDir + "/goff/config_flags_dependency.yaml",
+				flagKey:             "child-flag",
+			},
+			want: want{
+				httpCode: http.StatusOK,
+				bodyFile: testdataDir + "/ofrep/responses/dependency_flag.json",
 			},
 		},
 		{

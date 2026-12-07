@@ -1,0 +1,15 @@
+parent-flag:
+  variations:
+    "on": true
+    "off": false
+  defaultRule:
+    variation: "on"
+child-flag:
+  variations:
+    "on": true
+    "off": false
+  defaultRule:
+    variation: "on"
+  dependsOn:
+    - flag: parent-flag
+      variation: "on"

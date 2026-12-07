@@ -1,6 +1,7 @@
 package cache_test
 
 import (
+	"bytes"
 	"log/slog"
 	"os"
 	"strings"
@@ -662,4 +663,97 @@ func TestCacheManager_UpdateCache(t *testing.T) {
 			)
 		})
 	}
+}
+
+func Test_GetFlagsWithDependency(t *testing.T) {
+	t.Run("cache not initialised", func(t *testing.T) {
+		fCache := cache.New(nil, "", nil)
+		fCache.Close()
+		_, _, err := fCache.GetFlagsWithDependency("test-flag")
+		assert.Error(t, err)
+	})
+
+	t.Run("flag and resolver read the cache", func(t *testing.T) {
+		fCache := cache.New(notification.NewService([]notifier.Notifier{}), "",
+			&fflog.FFLogger{LeveledLogger: slog.Default()})
+		flags, err := cache.ConvertToFlagStruct([]byte(`
+parent:
+  variations: {a: true}
+  defaultRule: {variation: a}
+child:
+  variations: {a: true}
+  defaultRule: {variation: a}
+  dependsOn:
+    - {flag: parent, variation: a}
+`), "yaml")
+		assert.NoError(t, err)
+		assert.NoError(t, fCache.UpdateCache(flags, nil, true))
+
+		f, resolve, err := fCache.GetFlagsWithDependency("child")
+		assert.NoError(t, err)
+		assert.NotNil(t, f)
+		parent, found := resolve("parent")
+		assert.True(t, found)
+		assert.NotNil(t, parent)
+		_, found = resolve("unknown")
+		assert.False(t, found)
+
+		// no dependency: nothing to resolve, no resolver.
+		_, resolve, err = fCache.GetFlagsWithDependency("parent")
+		assert.NoError(t, err)
+		assert.Nil(t, resolve)
+
+		_, _, err = fCache.GetFlagsWithDependency("unknown")
+		assert.Error(t, err)
+	})
+}
+
+func Test_UpdateCache_DependencyDiagnostics(t *testing.T) {
+	const flagsYAML = `
+parent:
+  variations: {on: true, off: false}
+  defaultRule: {variation: on}
+typo:
+  variations: {on: true, off: false}
+  defaultRule: {variation: on}
+  dependsOn:
+    - {flag: parent, notVariation: "of"}
+orphan:
+  variations: {on: true, off: false}
+  defaultRule: {variation: on}
+  dependsOn:
+    - {flag: unknown, variation: "on"}
+a:
+  variations: {on: true, off: false}
+  defaultRule: {variation: on}
+  dependsOn:
+    - {flag: b, variation: "on"}
+b:
+  variations: {on: true, off: false}
+  defaultRule: {variation: on}
+  dependsOn:
+    - {flag: a, variation: "on"}
+`
+	var buf bytes.Buffer
+	logger := &fflog.FFLogger{LeveledLogger: slog.New(slog.NewTextHandler(&buf, nil))}
+	fCache := cache.New(notification.NewService([]notifier.Notifier{}), "", logger)
+	defer fCache.Close()
+	flags, err := cache.ConvertToFlagStruct([]byte(flagsYAML), "yaml")
+	assert.NoError(t, err)
+
+	assert.NoError(t, fCache.UpdateCache(flags, nil, false))
+	out := buf.String()
+	assert.Contains(t, out, "level=WARN")
+	assert.Contains(t, out, `which the parent does not define`)
+	assert.Contains(t, out, `depends on flag \"unknown\" which does not exist`)
+	assert.Contains(t, out, "circular dependency between flags: a -> b -> a")
+	// the flags are not rejected
+	all, err := fCache.AllFlags()
+	assert.NoError(t, err)
+	assert.Len(t, all, 5)
+
+	// same configuration at the next refresh: the problems are not logged again.
+	buf.Reset()
+	assert.NoError(t, fCache.UpdateCache(flags, nil, false))
+	assert.NotContains(t, buf.String(), "WARN")
 }

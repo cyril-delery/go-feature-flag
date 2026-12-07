@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ type Manager interface {
 	UpdateCache(newFlags map[string]dto.DTO, log *fflog.FFLogger, notifyChanges bool) error
 	Close()
 	GetFlag(key string) (flag.Flag, error)
+	GetFlagsWithDependency(key string) (flag.Flag, func(flagName string) (flag.Flag, bool), error)
 	AllFlags() (map[string]flag.Flag, error)
 	GetLatestUpdateDate() time.Time
 }
@@ -37,6 +39,9 @@ type cacheManagerImpl struct {
 	persistentFlagConfigurationFile string
 	// persistWg tracks the in-flight PersistCache goroutines.
 	persistWg sync.WaitGroup
+	// dependencyDiagnostics are the dependency problems logged for the current cache, to log them only
+	// when they change and not at every refresh.
+	dependencyDiagnostics []string
 }
 
 func New(
@@ -80,8 +85,15 @@ func (c *cacheManagerImpl) UpdateCache(
 	newCache.Init(newFlags)
 	newCacheFlags := newCache.All()
 	oldCacheFlags := map[string]flag.Flag{}
+	diagnostics := flag.DependencyDiagnostics(newCache.Flags)
 
 	c.mutex.Lock()
+	if !slices.Equal(diagnostics, c.dependencyDiagnostics) {
+		c.dependencyDiagnostics = diagnostics
+		for _, d := range diagnostics {
+			c.logger.Warn("[cache] flag dependency problem", slog.String("problem", d))
+		}
+	}
 	// collect flags for compare.
 	if c.inMemoryCache != nil {
 		oldCacheFlags = c.inMemoryCache.All()
@@ -133,6 +145,36 @@ func (c *cacheManagerImpl) AllFlags() (map[string]flag.Flag, error) {
 		return nil, errors.New("impossible to read the flag before the initialisation")
 	}
 	return c.inMemoryCache.All(), nil
+}
+
+// GetFlagsWithDependency returns the flag and a resolver giving access to the other flags
+// of the cache, to evaluate the dependencies between flags. The flag and the resolver read
+// the same version of the cache: a refresh of the flags is not visible through them (the
+// cache is replaced, never modified, when the flags are refreshed).
+// The resolver is nil when the flag has no dependency (nothing to resolve, no closure to build), including
+// when the flag is unknown.
+func (c *cacheManagerImpl) GetFlagsWithDependency(
+	key string,
+) (flag.Flag, func(flagName string) (flag.Flag, bool), error) {
+	c.mutex.RLock()
+	defer c.mutex.RUnlock()
+	if c.inMemoryCache == nil {
+		return nil, nil, errors.New("impossible to read the flag before the initialisation")
+	}
+	cache := c.inMemoryCache
+	f, err := cache.getFlag(key)
+	if withDeps, ok := f.(interface{ GetDependsOn() []flag.FlagDependency }); ok &&
+		len(withDeps.GetDependsOn()) == 0 {
+		// nothing to resolve: no resolver to build.
+		return f, nil, err
+	}
+	return f, func(flagName string) (flag.Flag, bool) {
+		parent, err := cache.getFlag(flagName)
+		if err != nil {
+			return nil, false
+		}
+		return parent, true
+	}, err
 }
 
 func (c *cacheManagerImpl) GetLatestUpdateDate() time.Time {

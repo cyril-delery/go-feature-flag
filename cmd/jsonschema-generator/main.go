@@ -26,9 +26,7 @@ func main() {
 		log.Fatal("schema-location is required")
 	}
 
-	a := map[string]dto.DTO{}
-	d := jsonschema.Reflect(a)
-	jsonSchema, err := d.MarshalJSON()
+	jsonSchema, err := buildSchema()
 	if err != nil {
 		log.Fatal("impossible to parse jsonschema", err)
 	}
@@ -43,6 +41,21 @@ func main() {
 	if err != nil {
 		log.Fatalf("impossible to write jsonschema file to %s: %s", opts.SchemaLocation, err)
 	}
+}
+
+// buildSchema reflects the flag schema from the Go types and adds the constraints that cannot be
+// expressed with struct tags.
+func buildSchema() ([]byte, error) {
+	d := jsonschema.Reflect(map[string]dto.DTO{})
+	// modules/core does not import jsonschema, so the "exactly one of variation / notVariation" rule of a
+	// dependency is added here instead of in a JSONSchemaExtend method on flag.FlagDependency.
+	if def, ok := d.Definitions["FlagDependency"]; ok {
+		def.OneOf = []*jsonschema.Schema{
+			{Required: []string{"variation"}},
+			{Required: []string{"notVariation"}},
+		}
+	}
+	return d.MarshalJSON()
 }
 
 // PrettyString will prettify the JSON string

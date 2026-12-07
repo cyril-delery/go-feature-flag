@@ -1,0 +1,16 @@
+{
+  "flags": [
+    {
+      "key": "child-flag",
+      "value": null,
+      "reason": "DISABLED",
+      "variant": ""
+    },
+    {
+      "key": "parent-flag",
+      "value": false,
+      "reason": "STATIC",
+      "variant": "off"
+    }
+  ]
+}

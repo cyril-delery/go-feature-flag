@@ -145,6 +145,8 @@ func (d *describer) flag(b, a *flag.InternalFlag) {
 	d.text("Bucketing key", b.BucketingKey, a.BucketingKey, stepNote)
 	mapChanges(d, "Variation", b.GetVariations(), a.GetVariations(), readablePtr, "")
 	d.targeting(b.GetRules(), a.GetRules())
+	mapChanges(d, "Dependency", dependenciesByParent(b.GetDependsOn()), dependenciesByParent(a.GetDependsOn()),
+		readableDependencies, stepNote)
 	d.defaultRule(b.DefaultRule, a.DefaultRule)
 	d.experimentation(b.Experimentation, a.Experimentation)
 	if d.inStep {
@@ -156,6 +158,33 @@ func (d *describer) flag(b, a *flag.InternalFlag) {
 	}
 	oldMetadata, newMetadata := withoutUpdatedBy(b.GetMetadata()), withoutUpdatedBy(a.GetMetadata())
 	mapChanges(d, "Metadata", oldMetadata, newMetadata, ReadableValue, stepNote)
+}
+
+// dependenciesByParent groups the dependencies by parent flag, so that a change is reported
+// per parent whatever the order of the dependsOn list.
+func dependenciesByParent(deps []flag.FlagDependency) map[string][]flag.FlagDependency {
+	byParent := make(map[string][]flag.FlagDependency, len(deps))
+	for _, dep := range deps {
+		byParent[dep.Flag] = append(byParent[dep.Flag], dep)
+	}
+	return byParent
+}
+
+// readableDependencies describes the conditions set on one parent flag.
+func readableDependencies(deps []flag.FlagDependency) string {
+	conditions := make([]string, 0, len(deps))
+	for _, dep := range deps {
+		condition := "resolves to "
+		value := dep.Variation
+		if dep.NotVariation != nil {
+			condition, value = "does not resolve to ", dep.NotVariation
+		}
+		if value != nil {
+			condition += *value
+		}
+		conditions = append(conditions, condition)
+	}
+	return strings.Join(conditions, " and ")
 }
 
 // toggle describes an optional boolean. Setting or removing it without changing its
