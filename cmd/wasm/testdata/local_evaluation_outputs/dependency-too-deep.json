@@ -1,0 +1,11 @@
+{
+  "cacheable": false,
+  "errorCode": "FLAG_CONFIG",
+  "errorDetails": "dependency chain too deep: more than 2 levels of dependencies from flag \"parent-2\"",
+  "failed": true,
+  "reason": "ERROR",
+  "trackEvents": true,
+  "value": false,
+  "variationType": "SdkDefault",
+  "version": ""
+}

@@ -32,6 +32,36 @@ func Test_localEvaluation(t *testing.T) {
 			inputLocation: "testdata/local_evaluation_inputs/missing-targeting-key.json",
 			wantLocation:  "testdata/local_evaluation_outputs/missing-targeting-key.json",
 		},
+		{
+			name:          "Dependency met",
+			inputLocation: "testdata/local_evaluation_inputs/dependency-met.json",
+			wantLocation:  "testdata/local_evaluation_outputs/dependency-met.json",
+		},
+		{
+			name:          "Dependency not met",
+			inputLocation: "testdata/local_evaluation_inputs/dependency-not-met.json",
+			wantLocation:  "testdata/local_evaluation_outputs/dependency-not-met.json",
+		},
+		{
+			name:          "Missing parent flag",
+			inputLocation: "testdata/local_evaluation_inputs/dependency-missing-parent.json",
+			wantLocation:  "testdata/local_evaluation_outputs/dependency-missing-parent.json",
+		},
+		{
+			name:          "Flag depending on itself",
+			inputLocation: "testdata/local_evaluation_inputs/dependency-self.json",
+			wantLocation:  "testdata/local_evaluation_outputs/dependency-self.json",
+		},
+		{
+			name:          "Circular dependency between two flags",
+			inputLocation: "testdata/local_evaluation_inputs/dependency-cycle.json",
+			wantLocation:  "testdata/local_evaluation_outputs/dependency-cycle.json",
+		},
+		{
+			name:          "Chain of dependencies over the depth limit",
+			inputLocation: "testdata/local_evaluation_inputs/dependency-too-deep.json",
+			wantLocation:  "testdata/local_evaluation_outputs/dependency-too-deep.json",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

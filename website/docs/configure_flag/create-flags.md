@@ -385,10 +385,11 @@ The parent is evaluated with the same evaluation context as the child.
   `dependsOn` in a scheduled step is rejected.
 
 :::warning Compatibility
-`dependsOn` is only enforced by engines that know it. The in-process evaluation (WASM module) and the OpenFeature
-providers or engines released before this feature **ignore `dependsOn`** and would serve the child flag without
-checking the parent. Upgrade the relay proxy and the Go module first, then the providers and in-process engines,
-before using `dependsOn` in your flags.
+`dependsOn` is only enforced by engines that know it. The OpenFeature providers and in-process engines (WASM module)
+released before this feature **ignore `dependsOn`** and would serve the child flag without checking the parent.
+An in-process engine that supports it must also be given the parent flags (`parentFlags`, see the WASM module
+documentation), otherwise the child flag is disabled. Upgrade the relay proxy and the Go module first, then the
+providers and in-process engines, before using `dependsOn` in your flags.
 :::
 
 :::caution Check your parent names and variations

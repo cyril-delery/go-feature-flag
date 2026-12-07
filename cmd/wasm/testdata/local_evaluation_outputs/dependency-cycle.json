@@ -1,0 +1,11 @@
+{
+  "cacheable": false,
+  "errorCode": "FLAG_CONFIG",
+  "errorDetails": "circular dependency between flags \"other-flag\" and \"child-flag\"",
+  "failed": true,
+  "reason": "ERROR",
+  "trackEvents": true,
+  "value": false,
+  "variationType": "SdkDefault",
+  "version": ""
+}

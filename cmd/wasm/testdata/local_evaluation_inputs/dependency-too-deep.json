@@ -1,0 +1,26 @@
+{
+  "flagKey": "child-flag",
+  "flag": {
+    "variations": {"enable": true, "disable": false},
+    "defaultRule": {"variation": "enable"},
+    "dependsOn": [{"flag": "parent-1", "variation": "enable"}]
+  },
+  "parentFlags": {
+    "parent-1": {
+      "variations": {"enable": true, "disable": false},
+      "defaultRule": {"variation": "enable"},
+      "dependsOn": [{"flag": "parent-2", "variation": "enable"}]
+    },
+    "parent-2": {
+      "variations": {"enable": true, "disable": false},
+      "defaultRule": {"variation": "enable"},
+      "dependsOn": [{"flag": "parent-3", "variation": "enable"}]
+    },
+    "parent-3": {
+      "variations": {"enable": true, "disable": false},
+      "defaultRule": {"variation": "enable"}
+    }
+  },
+  "evalContext": {"targetingKey": "random-key"},
+  "flagContext": {"defaultSdkValue": false}
+}

@@ -55,6 +55,25 @@ Call sequence for one evaluation:
    return a pre-serialized `GENERAL` error instead).
 5. `free(ptr)`.
 
+### Flag dependencies (`dependsOn`)
+
+A flag can depend on other flags (`dependsOn`). The module only receives the
+flag being evaluated, so the host must also send the flags it depends on in
+`parentFlags`, a map from flag name to flag:
+
+- send the flag **and its transitive parents**, up to `flag.MaxDependencyDepth`
+  levels (2). A flag deeper than that is a `FLAG_CONFIG` error, so there is no
+  need to send more;
+- the flag itself does not need to be in `parentFlags`;
+- `parentFlags` is optional. A host that does not send it, or does not send a
+  parent, gets a disabled flag (reason `DISABLED`, SDK default value), exactly
+  as for a parent that does not exist;
+- a flag without `dependsOn` is evaluated as before, `parentFlags` is ignored.
+
+A parent that is in error is surfaced on the flag depending on it, and a
+cycle or a chain that is too deep is a `FLAG_CONFIG` error. Parents are
+subject to the same safeguards as the evaluated flag (see below).
+
 ### Rules hosts MUST follow
 
 - **Read the output before any further call into the module.** The output
