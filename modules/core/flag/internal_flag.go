@@ -112,6 +112,9 @@ func (f *InternalFlag) Value(
 		}
 	}
 
+	// both dependency checks share one memo, so a parent used by a dependency of each check is resolved once.
+	flagContext = flagContext.WithMemo()
+
 	// the dependencies that bind every variation are a pre-gate: an unmet one disables the flag before the
 	// targeting is evaluated.
 	if details, gated := f.gatedByDependencies(

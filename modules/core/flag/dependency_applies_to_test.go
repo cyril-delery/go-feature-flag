@@ -75,6 +75,15 @@ func TestInternalFlag_Value_DependencyAppliesTo(t *testing.T) {
 			),
 			user: "other-user", want: false, reason: flag.ReasonDisabled, lookups: 1,
 		},
+		{
+			name:   "a parent used before and after the variation is selected is resolved once",
+			parent: boolFlag("enabled"),
+			child: betaFlag(
+				dep("p", strPtr("enabled"), nil),
+				appliesTo("p", "enabled", "enabled"),
+			),
+			user: "beta-user", want: true, reason: flag.ReasonTargetingMatch, lookups: 1,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
