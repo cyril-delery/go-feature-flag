@@ -16,10 +16,10 @@ type FlagDependency struct {
 
 	// Variation is the variation the parent flag must resolve to for the dependency to be satisfied.
 	// Exactly one of Variation and NotVariation must be set.
-	Variation *string `json:"variation,omitempty" yaml:"variation,omitempty" toml:"variation,omitempty" jsonschema:"title=variation,description=Variation the parent flag must resolve to for the dependency to be satisfied. Exactly one of variation and notVariation is required."` // nolint: lll
+	Variation *string `json:"variation,omitempty" yaml:"variation,omitempty" toml:"variation,omitempty" jsonschema:"title=variation,description=Variation the parent flag must resolve to. Exactly one of variation and notVariation is required."` // nolint: lll
 
 	// NotVariation is a variation the parent flag must not resolve to for the dependency to be satisfied.
-	NotVariation *string `json:"notVariation,omitempty" yaml:"notVariation,omitempty" toml:"notVariation,omitempty" jsonschema:"title=notVariation,description=Variation the parent flag must not resolve to for the dependency to be satisfied. Exactly one of variation and notVariation is required."` // nolint: lll
+	NotVariation *string `json:"notVariation,omitempty" yaml:"notVariation,omitempty" toml:"notVariation,omitempty" jsonschema:"title=notVariation,description=Variation the parent flag must not resolve to. Exactly one of variation and notVariation is required."` // nolint: lll
 }
 
 const (
